@@ -4,6 +4,14 @@ import type { AudioSegment } from './audioAnalyzer'
 let ffmpegInstance: import('@ffmpeg/ffmpeg').FFmpeg | null = null
 let loadPromise: Promise<void> | null = null
 
+export function terminateFFmpeg(): void {
+  if (ffmpegInstance) {
+    try { ffmpegInstance.terminate() } catch { /* ignore */ }
+    ffmpegInstance = null
+    loadPromise = null
+  }
+}
+
 export async function loadFFmpeg(
   onLog?: (msg: string) => void
 ): Promise<void> {

@@ -9,7 +9,7 @@ import { ResultPanel, type Result } from '@/components/ResultPanel'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { analyzeAudio, type AudioSegment } from '@/lib/audioAnalyzer'
-import { loadFFmpeg, processVideo } from '@/lib/ffmpegProcessor'
+import { loadFFmpeg, processVideo, terminateFFmpeg } from '@/lib/ffmpegProcessor'
 import { formatDuration } from '@/lib/utils'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -57,8 +57,10 @@ export default function Home() {
   })
 
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS)
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const previousVideoURL = useRef<string | null>(null)
   const previousResultURL = useRef<string | null>(null)
+  const cancelledRef = useRef(false)
 
   // Revoke object URLs when they're replaced or component unmounts
   useEffect(() => {
@@ -67,6 +69,18 @@ export default function Home() {
       if (previousResultURL.current) URL.revokeObjectURL(previousResultURL.current)
     }
   }, [])
+
+  // Elapsed time counter while processing
+  const isProcessing = ['loading-engine', 'analyzing', 'processing'].includes(state.phase)
+  useEffect(() => {
+    if (!isProcessing) {
+      setElapsedSeconds(0)
+      return
+    }
+    setElapsedSeconds(0)
+    const id = setInterval(() => setElapsedSeconds(s => s + 1), 1000)
+    return () => clearInterval(id)
+  }, [isProcessing])
 
   const setPhase = (phase: Phase, extra: Partial<AppState> = {}) =>
     setState(s => ({ ...s, phase, ...extra }))
@@ -123,6 +137,12 @@ export default function Home() {
 
   const handleDurationLoad = useCallback((duration: number) => {
     setState(s => ({ ...s, videoDuration: duration }))
+  }, [])
+
+  const handleCancel = useCallback(() => {
+    cancelledRef.current = true
+    terminateFFmpeg()
+    // UI reset happens in the catch block of handleProcess
   }, [])
 
   // ── Main processing pipeline ───────────────────────────────────────────────
@@ -213,6 +233,11 @@ export default function Home() {
 
       setPhase('done', { progress: 100, result, statusText: '' })
     } catch (err) {
+      if (cancelledRef.current) {
+        cancelledRef.current = false
+        setPhase('ready', { progress: 0, statusText: '', error: null })
+        return
+      }
       const message =
         err instanceof Error ? err.message : 'An unknown error occurred.'
       setPhase('error', { error: message, progress: 0 })
@@ -225,7 +250,6 @@ export default function Home() {
 
   // ─── Derived ───────────────────────────────────────────────────────────────
 
-  const isProcessing = ['loading-engine', 'analyzing', 'processing'].includes(state.phase)
   const showProgress = isProcessing
   const showIndeterminate = state.phase === 'loading-engine' || state.phase === 'analyzing'
 
@@ -318,18 +342,37 @@ export default function Home() {
                     {state.progress}%
                   </span>
                 )}
+                {showIndeterminate && elapsedSeconds > 0 && (
+                  <span className="ml-auto font-mono text-xs text-zinc-600 tabular-nums">
+                    {elapsedSeconds}s
+                  </span>
+                )}
               </div>
               <Progress value={showIndeterminate ? undefined : progressValue} className={showIndeterminate ? 'animate-pulse' : ''} />
-              {state.phase === 'loading-engine' && (
-                <p className="text-xs text-zinc-600">
-                  First load downloads ~30 MB of WebAssembly — cached for future sessions
-                </p>
-              )}
-              {state.phase === 'processing' && (
-                <p className="text-xs text-zinc-600">
-                  Video is being re-encoded. Large files can take a few minutes.
-                </p>
-              )}
+              <div className="flex items-center justify-between gap-3">
+                <div className="text-xs text-zinc-600">
+                  {state.phase === 'loading-engine' && (
+                    <>First load downloads ~30 MB of WebAssembly — cached for future sessions</>
+                  )}
+                  {state.phase === 'processing' && (
+                    <>
+                      Re-encoding video — this may take several minutes for large files
+                      {elapsedSeconds >= 10 && (
+                        <span className="text-zinc-700"> ({elapsedSeconds}s elapsed)</span>
+                      )}
+                    </>
+                  )}
+                  {state.phase === 'analyzing' && elapsedSeconds >= 5 && (
+                    <>Analysis running… ({elapsedSeconds}s)</>
+                  )}
+                </div>
+                <button
+                  onClick={handleCancel}
+                  className="shrink-0 rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1 text-xs font-medium text-zinc-400 hover:border-red-700 hover:bg-red-950/40 hover:text-red-400 transition-colors"
+                >
+                  Cancel
+                </button>
+              </div>
             </div>
           )}
 
